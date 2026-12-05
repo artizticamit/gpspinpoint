@@ -1,13 +1,14 @@
 name: pinpoint
 description: A fast, private, offline-first GPS Bookmark App
 publish_to: none
-version: 0.1.0
+version: 1.0.0+1
 environment:
   sdk: ">=3.0.0 <4.0.0"
 
 dependencies:
   flutter:
     sdk: flutter
+  cupertino_icons: ^1.0.8
 
   # State management
   flutter_riverpod: ^2.3.6
