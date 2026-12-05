@@ -7,4 +7,12 @@ class PermissionsHelper {
     final res = await Permission.location.request();
     return res.isGranted;
   }
+
+  Future<PermissionStatus> getLocationStatus() async {
+    return Permission.location.status;
+  }
+
+  Future<bool> openSettings() async {
+    return openAppSettings();
+  }
 }

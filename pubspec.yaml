@@ -3,7 +3,7 @@ description: A fast, private, offline-first GPS Bookmark App
 publish_to: none
 version: 0.1.0
 environment:
-  sdk: ">=2.19.0 <4.0.0"
+  sdk: ">=3.0.0 <4.0.0"
 
 dependencies:
   flutter:
@@ -16,11 +16,11 @@ dependencies:
   go_router: ^7.0.0
 
   # Maps
-  maplibre_gl: ^0.15.0
+  maplibre_gl: ^0.27.1
 
   # Location
   geolocator: ^9.0.2
-  permission_handler: ^10.4.0
+  permission_handler: ^12.0.0
 
   # Storage
   shared_preferences: ^2.1.1
@@ -32,10 +32,13 @@ dependencies:
 
   # Utilities
   intl: ^0.18.0
+  path: ^1.9.1
+  url_launcher: ^6.3.2
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  flutter_lints: ^6.0.0
   build_runner: ^2.4.6
   drift_dev: ^2.6.0
   mocktail: ^0.3.0
