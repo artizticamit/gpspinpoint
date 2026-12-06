@@ -30,9 +30,22 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   String _searchQuery = '';
   int? _selectedCategoryId;
   bool _savingQuickPin = false;
+  bool _isSyncingMarkers = false;
+  bool _pendingResync = false;
+  String? _lastRenderSignature;
   int? _lastFocusedPinId;
   final TextEditingController _searchController = TextEditingController();
   final Map<String, PinCluster> _circleClusterMap = {};
+
+  @override
+  void didUpdateWidget(covariant MapScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.focusPinId != oldWidget.focusPinId && _styleLoaded) {
+      final allActivePins =
+          ref.read(pinsStreamProvider).valueOrNull ?? const <Pin>[];
+      _focusOnPinIfRequested(allActivePins);
+    }
+  }
 
   @override
   void dispose() {
@@ -57,23 +70,36 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     }).toList();
   }
 
-  Future<void> _syncMarkers(
-    List<Pin> pins,
-    Map<int, Category> categoryById,
-  ) async {
+  Future<void> _syncMarkersFromState({bool force = false}) async {
+    if (!mounted) return;
     final controller = _mapController;
     if (controller == null || !_styleLoaded || controller.isDisposed) return;
 
-    final zoom = controller.cameraPosition?.zoom ?? _currentZoom;
-    final clusterProvider = ref.read(clusterProviderProvider);
-    final clusters = clusterProvider.clusterPins(pins, zoom: zoom);
+    if (_isSyncingMarkers) {
+      _pendingResync = true;
+      return;
+    }
 
+    _isSyncingMarkers = true;
     try {
-      await controller.clearCircles();
-      _circleClusterMap.clear();
+      final allActivePins =
+          ref.read(pinsStreamProvider).valueOrNull ?? const <Pin>[];
+      final categories =
+          ref.read(categoriesStreamProvider).valueOrNull ?? const <Category>[];
+      final categoryById = <int, Category>{
+        for (final c in categories)
+          if (c.id != null) c.id!: c,
+      };
+      final pins = _filterPins(allActivePins);
 
+      final zoom = controller.cameraPosition?.zoom ?? _currentZoom;
+      final clusterProvider = ref.read(clusterProviderProvider);
+      final clusters = clusterProvider.clusterPins(pins, zoom: zoom);
+
+      final optionsList = <ml.CircleOptions>[];
+      final sigBuffer = StringBuffer();
       for (final cluster in clusters) {
-        String fillHex = '#0E7490';
+        final String fillHex;
         if (!cluster.isCluster) {
           final catId = cluster.primaryPin.categoryId;
           final cat = catId != null ? categoryById[catId] : null;
@@ -81,24 +107,71 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         } else {
           fillHex = '#D97706';
         }
-
-        final circle = await controller.addCircle(
+        final radius = cluster.isCluster ? 14.0 : 9.0;
+        sigBuffer.write(
+          '${cluster.centerLatitude.toStringAsFixed(6)},'
+          '${cluster.centerLongitude.toStringAsFixed(6)},'
+          '${cluster.count},$fillHex,$radius;',
+        );
+        optionsList.add(
           ml.CircleOptions(
             geometry: ml.LatLng(
               cluster.centerLatitude,
               cluster.centerLongitude,
             ),
-            circleRadius: cluster.isCluster ? 14.0 : 9.0,
+            circleRadius: radius,
             circleColor: fillHex,
             circleStrokeWidth: 2.5,
             circleStrokeColor: '#FFFFFF',
             circleOpacity: 0.92,
           ),
         );
-        _circleClusterMap[circle.id] = cluster;
       }
+
+      final signature = sigBuffer.toString();
+      if (!force && signature == _lastRenderSignature) {
+        return;
+      }
+
+      await controller.clearCircles();
+      _circleClusterMap.clear();
+
+      if (optionsList.isNotEmpty) {
+        final added = await controller.addCircles(optionsList);
+        for (var i = 0; i < added.length && i < clusters.length; i++) {
+          _circleClusterMap[added[i].id] = clusters[i];
+        }
+      }
+      _lastRenderSignature = signature;
     } catch (_) {
       // Ignore transient platform channel errors if map is tearing down.
+    } finally {
+      _isSyncingMarkers = false;
+      if (_pendingResync) {
+        _pendingResync = false;
+        scheduleMicrotask(() => _syncMarkersFromState());
+      }
+    }
+  }
+
+  void _handleStyleLoaded() {
+    if (!mounted) return;
+    setState(() {
+      _styleLoaded = true;
+      _lastRenderSignature = null;
+    });
+    _syncMarkersFromState(force: true);
+    final allActivePins =
+        ref.read(pinsStreamProvider).valueOrNull ?? const <Pin>[];
+    _focusOnPinIfRequested(allActivePins);
+  }
+
+  void _handleCameraIdle() {
+    if (!mounted) return;
+    final z = _mapController?.cameraPosition?.zoom;
+    if (z != null && (z - _currentZoom).abs() >= 0.5) {
+      _currentZoom = z;
+      _syncMarkersFromState();
     }
   }
 
@@ -343,17 +416,13 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     final mapProvider = ref.read(mapProviderProvider);
     final pinsAsync = ref.watch(pinsStreamProvider);
     final categories = ref.watch(categoriesStreamProvider).valueOrNull ?? [];
-    final categoryById = <int, Category>{
-      for (final c in categories)
-        if (c.id != null) c.id!: c,
-    };
 
     final allActivePins = pinsAsync.valueOrNull ?? const <Pin>[];
     final filteredPins = _filterPins(allActivePins);
 
     if (_styleLoaded) {
       scheduleMicrotask(() {
-        _syncMarkers(filteredPins, categoryById);
+        _syncMarkersFromState();
         _focusOnPinIfRequested(allActivePins);
       });
     }
@@ -387,19 +456,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               _mapController = c;
               c.onCircleTapped.add(_onCircleTapped);
             },
-            onStyleLoadedCallback: () {
-              if (!mounted) return;
-              setState(() => _styleLoaded = true);
-              _syncMarkers(filteredPins, categoryById);
-              _focusOnPinIfRequested(allActivePins);
-            },
-            onCameraIdle: () {
-              final z = _mapController?.cameraPosition?.zoom;
-              if (z != null && (z - _currentZoom).abs() >= 0.5) {
-                _currentZoom = z;
-                _syncMarkers(filteredPins, categoryById);
-              }
-            },
+            onStyleLoadedCallback: _handleStyleLoaded,
+            onCameraIdle: _handleCameraIdle,
             onMapLongClick: (_, latLng) async {
               final created = await showPinFormSheet(
                 context,
